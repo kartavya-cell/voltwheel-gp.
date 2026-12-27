@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no,viewport-fit=cover">
-<title>Apex Rush 3D</title>
-<meta name="claude:search" content="Apex Rush 3D is a low-poly 3D arcade racing game. Race three laps against four rivals, drift through corners and use nitro. It has touch, keyboard and gamepad controls, a minimap and lap times.">
+<title>Voltwheel GP</title>
+<meta name="claude:search" content="Voltwheel GP is a low-poly 3D arcade racing game. Race three laps against four rivals, drift through corners and use nitro. It has touch, keyboard and gamepad controls, a minimap and lap times.">
 <style>
 *{box-sizing:border-box;margin:0;padding:0;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
 html,body{height:100%;overflow:hidden;background:#0b1020;color:#fff;font:600 14px system-ui,sans-serif;touch-action:none}
@@ -65,7 +65,7 @@ button{font:700 15px system-ui,sans-serif;color:#fff;background:#1c2748dd;border
 #card button[hidden]{display:none}
 </style>
 <div id="menu"><div id="card">
-  <h1 id="title">APEX RUSH</h1>
+  <h1 id="title">VOLTWHEEL GP</h1>
   <p id="text">3 laps, 4 rivals.<br>Keys: arrows or WASD, Space for nitro, P to pause.<br>Brake while turning to drift and refill nitro.</p>
   <button id="go">Start race</button>
   <button id="restart" hidden>Restart race</button>
@@ -401,7 +401,7 @@ let last=0,acc=0;
 function frame(t){const dt=Math.min(0.1,(t-last)/1000||0);last=t;acc+=dt;while(acc>=1/60){step(1/60);acc-=1/60}render(dt);requestAnimationFrame(frame)}
 function start(d){reset();camH=cars[0].h;
   if(d?.cars){cars=d.cars;clock=d.clock;count=d.count;lapStart=d.lapStart;camH=cars[0].h;state='paused';showMenu('PAUSED','Your race was restored.','Resume',true)}
-  if(!gl||glError)showMenu('APEX RUSH','3D graphics failed to start on this device.<br><small>'+(glError||'WebGL is not available').replace(/</g,'&lt;')+'</small>','Start race',false);
+  if(!gl||glError)showMenu('VOLTWHEEL GP','3D graphics failed to start on this device.<br><small>'+(glError||'WebGL is not available').replace(/</g,'&lt;')+'</small>','Start race',false);
   requestAnimationFrame(frame)}
 window.claude?.hot?.snapshot(()=>state==='race'||state==='paused'?{cars,clock,count,lapStart}:{});
 window.claude?.hot?.ready?window.claude.hot.ready(start):start(window.claude?.hot?.data??{});

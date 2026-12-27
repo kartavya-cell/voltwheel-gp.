@@ -1,4 +1,4 @@
-# Apex Rush 3D
+# Voltwheel GP
 
 A 3D arcade racing game in a single HTML file. Open `index.html` in a browser.
 
