@@ -1,0 +1,410 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no,viewport-fit=cover">
+<title>Apex Rush 3D</title>
+<meta name="claude:search" content="Apex Rush 3D is a low-poly 3D arcade racing game. Race three laps against four rivals, drift through corners and use nitro. It has touch, keyboard and gamepad controls, a minimap and lap times.">
+<style>
+*{box-sizing:border-box;margin:0;padding:0;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+html,body{height:100%;overflow:hidden;background:#0b1020;color:#fff;font:600 14px system-ui,sans-serif;touch-action:none}
+canvas{display:block}
+#gl{position:fixed;inset:0;width:100%;height:100%}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<canvas id="gl"></canvas>
+<canvas id="lines" style="position:fixed;inset:0;width:100%;height:100%;pointer-events:none"></canvas>
+<div style="position:fixed;inset:0;pointer-events:none;background:radial-gradient(ellipse at center,transparent 62%,#0007)"></div>
+
+<style>
+#hud{position:fixed;inset:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);pointer-events:none;text-shadow:0 2px 4px #0009}
+.box{position:absolute;background:#0b102088;border:1px solid #fff2;border-radius:14px;padding:8px 14px;backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px)}
+#info{left:10px;top:10px;line-height:1.5;min-width:136px}
+#info b{font-size:28px;font-style:italic;color:#ffcf3a}#info small{opacity:.75}
+#map{position:absolute;right:10px;top:10px;width:110px;height:110px}
+#spd{left:50%;bottom:10px;transform:translateX(-50%);text-align:center;min-width:110px}
+#spd b{font-size:30px}
+#nbar{height:6px;background:#fff3;border-radius:3px;overflow:hidden}
+#nfill{height:100%;background:#3ee6ff}
+#msg{position:absolute;left:0;right:0;top:30%;text-align:center;font-size:56px;font-weight:900}
+#pauseBtn{position:absolute;right:10px;top:128px;pointer-events:auto}
+button{font:700 15px system-ui,sans-serif;color:#fff;background:#1c2748dd;border:1px solid #fff4;border-radius:12px;padding:10px 16px}
+</style>
+<div id="hud">
+  <div class="box" id="info"></div>
+  <canvas id="map" width="220" height="220"></canvas>
+  <button id="pauseBtn" aria-label="Pause">II</button>
+  <div class="box" id="spd"><b id="kmh">0</b> km/h<div id="nbar"><div id="nfill"></div></div></div>
+  <div id="msg"></div>
+</div>
+
+<style>
+.pad{position:fixed;bottom:calc(76px + env(safe-area-inset-bottom));width:66px;height:66px;border-radius:50%;font-size:20px;touch-action:none}
+.pad.on{background:#3ee6ff;color:#000}
+@media (max-height:480px){#touch #tN{right:164px;bottom:calc(76px + env(safe-area-inset-bottom))}}
+#tL{left:12px}#tR{left:90px}#tG{right:12px}#tB{right:90px}
+#tN{right:12px;bottom:calc(154px + env(safe-area-inset-bottom))}
+</style>
+<div id="touch">
+  <button class="pad" id="tL" aria-label="Steer left">◀</button>
+  <button class="pad" id="tR" aria-label="Steer right">▶</button>
+  <button class="pad" id="tB" aria-label="Brake">▼</button>
+  <button class="pad" id="tG" aria-label="Accelerate">▲</button>
+  <button class="pad" id="tN" aria-label="Nitro">N₂O</button>
+</div>
+
+<style>
+#menu{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:#0b1020aa;padding:16px}
+#card{max-width:360px;width:100%;text-align:center;background:#121a33;border-radius:18px;padding:22px;max-height:100%;overflow:auto}
+#card h1{font-size:34px;font-style:italic;color:#ffcf3a;margin-bottom:8px}
+#card p{font-weight:400;line-height:1.5;margin-bottom:14px}
+#card button{display:block;width:100%;margin-top:8px}
+#go{background:#e8432f}
+#card button[hidden]{display:none}
+</style>
+<div id="menu"><div id="card">
+  <h1 id="title">APEX RUSH</h1>
+  <p id="text">3 laps, 4 rivals.<br>Keys: arrows or WASD, Space for nitro, P to pause.<br>Brake while turning to drift and refill nitro.</p>
+  <button id="go">Start race</button>
+  <button id="restart" hidden>Restart race</button>
+  <button id="snd">Sound: on</button>
+  <button id="shk">Camera shake: on</button>
+</div></div>
+
+<script>
+"use strict";
+// ---------- tuning ----------
+const T = {laps:3, road:9, wall:15, accel:26, brake:40, top:58, nitroTop:76, grip:7, driftGrip:2.2,
+  ai:[[0.93,-4],[0.96,3],[0.985,-2],[1.0,4]]};
+
+// ---------- math ----------
+function mul(a,b){const o=new Float32Array(16);for(let c=0;c<4;c++)for(let r=0;r<4;r++){let s=0;for(let k=0;k<4;k++)s+=a[k*4+r]*b[c*4+k];o[c*4+r]=s}return o}
+function persp(fov,asp,n,f){const t=1/Math.tan(fov/2);return new Float32Array([t/asp,0,0,0,0,t,0,0,0,0,(f+n)/(n-f),-1,0,0,2*f*n/(n-f),0])}
+function lookAt(e,c){let z=[e[0]-c[0],e[1]-c[1],e[2]-c[2]],l=Math.hypot(...z);z=z.map(v=>v/l);
+  let x=[z[2],0,-z[0]];l=Math.hypot(...x);x=x.map(v=>v/l);
+  const y=[z[1]*x[2]-z[2]*x[1],z[2]*x[0]-z[0]*x[2],z[0]*x[1]-z[1]*x[0]],d=v=>-(v[0]*e[0]+v[1]*e[1]+v[2]*e[2]);
+  return new Float32Array([x[0],y[0],z[0],0,x[1],y[1],z[1],0,x[2],y[2],z[2],0,d(x),d(y),d(z),1])}
+function model(x,y,z,h){const s=Math.sin(h),c=Math.cos(h);return new Float32Array([c,0,-s,0,0,1,0,0,s,0,c,0,x,y,z,1])}
+const I=model(0,0,0,0);
+const clamp=(v,a,b)=>v<a?a:v>b?b:v;
+
+// ---------- track ----------
+const CP=[[0,-140],[90,-140],[170,-100],[180,-10],[120,30],[150,100],[90,160],[0,130],[-50,70],[-120,120],[-185,70],[-150,-10],[-180,-90],[-100,-140]];
+const N=700, P=[];
+for(let i=0;i<N;i++){const u=i/N*CP.length,k=Math.floor(u),t=u-k,q=j=>CP[(k+j+CP.length)%CP.length];
+  const f=a=>0.5*(2*q(0)[a]+(q(1)[a]-q(-1)[a])*t+(2*q(-1)[a]-5*q(0)[a]+4*q(1)[a]-q(2)[a])*t*t+(3*q(0)[a]-q(-1)[a]-3*q(1)[a]+q(2)[a])*t*t*t);
+  P.push({x:f(0)*1.5,z:f(1)*1.5})}
+for(let i=0;i<N;i++){const a=P[(i+N-1)%N],b=P[(i+1)%N],p=P[i],l=Math.hypot(b.x-a.x,b.z-a.z);p.tx=(b.x-a.x)/l;p.tz=(b.z-a.z)/l;p.nx=p.tz;p.nz=-p.tx;p.h=Math.atan2(p.tx,p.tz)}
+const wrapA=a=>Math.atan2(Math.sin(a),Math.cos(a));
+for(let i=0;i<N;i++)P[i].curve=Math.abs(wrapA(P[(i+22)%N].h-P[i].h));
+
+// ---------- geometry ----------
+const V=[];let MAT=0;
+function tri(a,b,c,col){const u=[b[0]-a[0],b[1]-a[1],b[2]-a[2]],v=[c[0]-a[0],c[1]-a[1],c[2]-a[2]];
+  let n=[u[1]*v[2]-u[2]*v[1],u[2]*v[0]-u[0]*v[2],u[0]*v[1]-u[1]*v[0]];const l=Math.hypot(...n)||1;n=n.map(q=>q/l);
+  for(const p of [a,b,c])V.push(...p,...n,...col,MAT)}
+const quad=(a,b,c,d,col)=>{tri(a,b,c,col);tri(a,c,d,col)};
+function box(x,y,z,w,h,d,col,ang=0){const s=Math.sin(ang),c=Math.cos(ang),p=(i,j,k)=>{const a=i*w/2,b=k*d/2;return[x+a*c+b*s,y+j*h/2,z-a*s+b*c]};
+  quad(p(-1,1,1),p(1,1,1),p(1,1,-1),p(-1,1,-1),col);quad(p(-1,-1,1),p(1,-1,1),p(1,1,1),p(-1,1,1),col);
+  quad(p(1,-1,-1),p(-1,-1,-1),p(-1,1,-1),p(1,1,-1),col);quad(p(1,-1,1),p(1,-1,-1),p(1,1,-1),p(1,1,1),col);
+  quad(p(-1,-1,-1),p(-1,-1,1),p(-1,1,1),p(-1,1,-1),col)}
+function cone(x,y,z,r,h,col,n=6){for(let i=0;i<n;i++){const a=i/n*6.283,b=(i+1)/n*6.283;
+  tri([x+Math.cos(b)*r,y,z+Math.sin(b)*r],[x+Math.cos(a)*r,y,z+Math.sin(a)*r],[x,y+h,z],col)}}
+
+MAT=2;quad([-900,-0.05,900],[900,-0.05,900],[900,-0.05,-900],[-900,-0.05,-900],[.27,.53,.22]);MAT=0;
+const off=(p,d,y)=>[p.x+p.nx*d,y,p.z+p.nz*d];
+function strip(a,b,d0,d1,y,col){quad(off(a,d0,y),off(a,d1,y),off(b,d1,y),off(b,d0,y),col)}
+for(let i=0;i<N;i++){const a=P[i],b=P[(i+1)%N],s=(i/5|0)%2;
+  MAT=1;strip(a,b,T.road,-T.road,0.02,[.23,.24,.27]);MAT=0;
+  for(const d of [T.road-0.55,-T.road+0.8])strip(a,b,d,d-0.25,0.035,[.85,.86,.88]);
+  const curb=(i/3|0)%2?[.9,.15,.12]:[.95,.95,.95];
+  strip(a,b,T.road+1.4,T.road,0.04,curb);strip(a,b,-T.road,-T.road-1.4,0.04,curb);
+  if(i%12<6)strip(a,b,0.18,-0.18,0.05,[.95,.9,.6]);
+  for(const side of [-1,1]){const d=side*(T.wall+0.9),col=(i/10|0)%2?[.2,.45,.9]:[.85,.87,.9];
+    const q=[off(a,d,0),off(b,d,0),off(b,d,1.3),off(a,d,1.3)];quad(q[0],q[1],q[2],q[3],col)}}
+for(let i=0;i<12;i++)for(let j=0;j<2;j++){const p=P[0],d=-T.road+i*1.5+0.75;
+  box(p.x+p.nx*d+p.tx*j*1.5,0.06,p.z+p.nz*d+p.tz*j*1.5,1.5,0.02,1.5,(i+j)%2?[.05,.05,.05]:[1,1,1],p.h)}
+{const p=P[0];for(const s of [-1,1])box(p.x+p.nx*s*11,4,p.z+p.nz*s*11,1,8,1,[.8,.8,.85],p.h);
+  box(p.x,8.4,p.z,23,1.6,1,[.95,.75,.15],p.h)}
+let seed=7;const rnd=()=>(seed=(seed*16807)%2147483647)/2147483647;
+const clear=(x,z,m)=>P.every((p,i)=>i%4||(p.x-x)**2+(p.z-z)**2>m*m);
+for(let n=0,tries=0;n<420&&tries<4000;tries++){const x=rnd()*720-360,z=rnd()*620-310;if(!clear(x,z,T.wall+6))continue;n++;
+  const s=0.7+rnd()*0.8;box(x,s,z,0.8*s,2*s,0.8*s,[.4,.27,.16]);
+  cone(x,1.6*s,z,3*s,5*s,[.1,.38+rnd()*.15,.2]);cone(x,4*s,z,2.2*s,4*s,[.13,.46+rnd()*.15,.24])}
+for(let i=0;i<26;i++){const a=i/26*6.283,r=560+rnd()*90,x=Math.cos(a)*r,z=Math.sin(a)*r,h=80+rnd()*110;
+  cone(x,0,z,140,h,[.34,.38,.55],7);cone(x,h*.7,z,42.5,h*.31,[.93,.95,1],7)}
+// grandstands, crowd and lamp posts along the start straight
+for(let k=-2;k<=2;k++){const p=P[(k*14+N)%N];for(const side of [-1,1]){
+  for(let r=0;r<4;r++){const d=side*(T.wall+4+r*2.2);box(p.x+p.nx*d,0.7+r*0.7,p.z+p.nz*d,2.2,1.4+r*1.4,13,[.55,.57,.63],p.h);
+    for(let j=0;j<11;j++){const o=-5.5+j*1.1,y=1.75+r*1.4;box(p.x+p.nx*d+p.tx*o,y,p.z+p.nz*d+p.tz*o,.6,.8,.6,[rnd(),rnd()*.7+.2,rnd()],p.h)}}
+  const d=side*(T.wall+13);box(p.x+p.nx*d,9.6,p.z+p.nz*d,6,.35,13.5,side>0?[.85,.2,.18]:[.15,.35,.8],p.h);
+  for(const o of [-6,6])box(p.x+p.nx*(d+side*2)+p.tx*o,4.8,p.z+p.nz*(d+side*2)+p.tz*o,.3,9.6,.3,[.7,.72,.76],p.h)}}
+for(let i=20;i<N;i+=35){const p=P[i],d=T.wall+2.5,x=p.x+p.nx*d,z=p.z+p.nz*d;box(x,4,z,.3,8,.3,[.3,.32,.38]);
+  box(x-p.nx*1.2,8,z-p.nz*1.2,2.6,.2,.3,[.3,.32,.38],p.h);MAT=4;box(x-p.nx*2.3,7.85,z-p.nz*2.3,.8,.18,.5,[1,.95,.7],p.h);MAT=0}
+const worldData=V.splice(0);
+
+// lofted body: each section is [z, bottom half-width, bottom y, top half-width, top y]
+function loft(S,col,side=col){const pt=s=>[[-s[1],s[2],s[0]],[s[1],s[2],s[0]],[s[3],s[4],s[0]],[-s[3],s[4],s[0]]];
+  for(let i=0;i<S.length-1;i++){const a=pt(S[i]),b=pt(S[i+1]);
+    quad(a[3],b[3],b[2],a[2],col);quad(a[1],a[2],b[2],b[1],side);quad(a[0],b[0],b[3],a[3],side);quad(a[0],a[1],b[1],b[0],side)}
+  const f=pt(S[0]),l=pt(S[S.length-1]);quad(f[1],f[0],f[3],f[2],side);quad(l[0],l[1],l[2],l[3],side)}
+function carData(col){const dark=[.05,.05,.07],glass=[.08,.14,.24],white=[.93,.94,.96];
+  MAT=3;
+  loft([[-2.3,.9,.55,.85,1.02],[-1.6,1.08,.42,.98,1.12],[-.5,.98,.38,.92,1.02],[.7,.98,.38,.9,.98],[1.6,1.08,.42,.85,.86],[2.45,.82,.42,.68,.6]],col);
+  loft([[-1.55,.84,1,.8,1.1],[-.95,.86,1,.66,1.6],[.05,.86,.98,.66,1.62],[.95,.82,.94,.76,1.0]],glass);
+  loft([[-.98,.68,1.58,.62,1.66],[.08,.68,1.6,.62,1.68]],col);
+  // racing stripes
+  for(const x of [-.22,.22]){const w=.11,st=(z0,y0,z1,y1)=>quad([x-w,y0,z0],[x-w,y1,z1],[x+w,y1,z1],[x+w,y0,z0],white);
+    st(-2.3,1.035,-1.6,1.135);st(-.98,1.672,.08,1.692);st(.95,1.005,1.6,.875);st(1.6,.875,2.45,.615)}
+  for(const sx of [-1,1]){box(sx*1.02,1.12,.62,.3,.16,.22,col);box(sx*.98,.4,0,.18,.2,2.1,dark);
+    box(sx*.7,1.22,-2.1,.1,.4,.25,dark);box(sx*1.18,1.45,-2.15,.08,.32,.66,col);
+    box(sx*.95,.66,-.55,.06,.24,.65,dark);
+    for(let k=0;k<3;k++)box(sx*.45,1.02-k*.012,1.12+k*.16,.3,.03,.07,dark)}
+  box(0,1.45,-2.15,2.35,.08,.55,dark);
+  box(0,.34,2.42,1.9,.1,.4,dark);box(0,.5,2.47,.9,.18,.04,dark);
+  box(0,.45,-2.3,1.8,.28,.18,dark);
+  for(let k=-2;k<=2;k++)box(k*.32,.34,-2.36,.05,.22,.25,[.2,.2,.23]);
+  MAT=0;for(const sx of [-1,1])box(sx*.42,.56,-2.4,.22,.17,.1,[.7,.72,.76]);
+  box(0,.82,-2.33,.55,.2,.03,white);
+  MAT=4;for(const sx of [-1,1]){box(sx*.62,.84,-2.33,.4,.13,.04,[1,.08,.08]);box(sx*.55,.62,2.45,.3,.11,.05,[1,.98,.8])}
+  box(0,.95,-2.33,1.7,.035,.03,[.9,.05,.05]);MAT=0;
+  return V.splice(0)}
+function wheelData(){const n=14,r=.52,w=.21,c=(a,x,q)=>[x,Math.cos(a)*q,Math.sin(a)*q];
+  for(let i=0;i<n;i++){const a=i/n*6.283,b=(i+1)/n*6.283;
+    quad(c(a,-w,r),c(b,-w,r),c(b,w,r),c(a,w,r),i%2?[.04,.04,.05]:[.08,.08,.09]);
+    for(const x of [-w,w]){quad(c(a,x,r),c(b,x,r),c(b,x,.36),c(a,x,.36),[.06,.06,.07]);
+      MAT=3;tri([x*.8,0,0],c(a,x*.8,.36),c(b,x*.8,.36),[.16,.17,.2]);
+      quad(c(a,x*1.03,.36),c(b,x*1.03,.36),c(b,x*1.03,.31),c(a,x*1.03,.31),[.75,.77,.82]);MAT=0}}
+  MAT=3;for(let i=0;i<5;i++){const a=i/5*6.283;for(const x of [-w*1.06,w*1.06])
+    quad(c(a-.5,x,.07),c(a-.12,x,.33),c(a+.12,x,.33),c(a+.5,x,.07),[.82,.84,.88])}MAT=0;
+  return V.splice(0)}
+
+// ---------- WebGL ----------
+const cv=document.getElementById('gl'), gl=cv.getContext('webgl',{antialias:true});
+function shader(type,src){const s=gl.createShader(type);gl.shaderSource(s,src);gl.compileShader(s);if(!gl.getShaderParameter(s,gl.COMPILE_STATUS))throw new Error(gl.getShaderInfoLog(s));return s}
+function program(v,f){const p=gl.createProgram();gl.attachShader(p,shader(gl.VERTEX_SHADER,v));gl.attachShader(p,shader(gl.FRAGMENT_SHADER,f));gl.linkProgram(p);if(!gl.getProgramParameter(p,gl.LINK_STATUS))throw new Error(gl.getProgramInfoLog(p));return p}
+const PREC=`#ifdef GL_FRAGMENT_PRECISION_HIGH
+precision highp float;
+#else
+precision mediump float;
+#endif
+float hash(vec2 p){return fract(sin(dot(mod(p,289.),vec2(12.9898,78.233)))*43758.5453);}
+float noise(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);
+return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),mix(hash(i+vec2(0,1)),hash(i+vec2(1,1)),f.x),f.y);}
+`;
+let main,sky,fx,world,carMeshes,wheel,shadow,quadBuf,fxBuf,skidBuf;
+const COLORS=[[.9,.1,.08],[.07,.4,.95],[1,.7,.05],[.5,.18,.85],[.03,.68,.48]];
+const SKID=600,skid=new Float32Array(SKID*6*3);let skidN=0,skidDirty=true,parts=[];
+let glError='';
+if(gl)try{
+  main=program(`attribute vec3 p,n,c;attribute float mt;uniform mat4 vp,m;varying vec3 col,wp,nn;varying float fog,mat;
+  void main(){vec4 w=m*vec4(p,1.);gl_Position=vp*w;wp=w.xyz;nn=(m*vec4(n,0.)).xyz;col=c;mat=mt;fog=clamp((gl_Position.w-140.)/650.,0.,1.);}`,
+  PREC+`uniform vec3 eye;varying vec3 col,wp,nn;varying float fog,mat;
+  void main(){vec3 N=normalize(nn),V=normalize(eye-wp),L=normalize(vec3(.4,.75,.35));if(dot(N,V)<0.)N=-N;
+  vec3 c=col;float d=length(eye-wp),near=clamp(1.-d/110.,0.,1.);
+  if(mat>.5&&mat<1.5){float g=noise(wp.xz*5.),b=noise(wp.xz*.35);c*=.93+.14*b+(g-.5)*.2*near*near;}
+  else if(mat>1.5&&mat<2.5){float a=noise(wp.xz*.06),b=noise(wp.xz*.5),g=noise(wp.xz*4.);
+    c=mix(c,vec3(.42,.6,.2),a*.7);c*=.8+.3*b+(g-.5)*.5*near;c*=.95+.1*step(.5,fract((wp.x+wp.z)*.045));}
+  float diff=max(dot(N,L),0.),amb=.5+.18*N.y;vec3 o=c*(amb+.55*diff);
+  if(mat>2.5&&mat<3.5){vec3 R=reflect(-V,N);float sp=pow(max(dot(R,L),0.),28.),rim=pow(1.-max(dot(N,V),0.),3.);
+    vec3 env=mix(vec3(.12,.16,.12),vec3(.65,.8,1.),smoothstep(-.1,.35,R.y));o=mix(o,env,.12+.35*rim)+sp*.75;}
+  if(mat>3.5)o=col*1.15;
+  gl_FragColor=vec4(mix(o,vec3(.72,.83,.95),fog),1.);}`);
+  sky=program(`attribute vec2 p;varying vec2 q;void main(){q=p;gl_Position=vec4(p,.999,1.);}`,
+  PREC+`uniform float yaw,asp,tn,pitch,time;varying vec2 q;
+  void main(){vec3 r=normalize(vec3(-q.x*tn*asp,q.y*tn+pitch,1.));float s=sin(yaw),k=cos(yaw);
+  vec3 d=vec3(r.x*k+r.z*s,r.y,-r.x*s+r.z*k);float h=max(d.y,0.);
+  vec3 c=mix(vec3(.72,.83,.95),vec3(.2,.45,.86),pow(h,.55));
+  float sun=max(dot(d,normalize(vec3(.4,.35,.85))),0.);c+=vec3(1.,.85,.55)*(pow(sun,600.)+.3*pow(sun,14.));
+  vec2 u=d.xz/(h+.12)*1.6+vec2(time*.01,0.);float n=noise(u)*.55+noise(u*2.3)*.3+noise(u*5.1)*.15;
+  c=mix(c,vec3(1.),smoothstep(.52,.78,n)*smoothstep(.02,.18,h));gl_FragColor=vec4(c,1.);}`);
+  fx=program(`attribute vec3 p;attribute vec4 c;attribute float s;uniform mat4 vp;uniform float k;varying vec4 col;
+  void main(){gl_Position=vp*vec4(p,1.);gl_PointSize=min(s*k/gl_Position.w,160.);col=c;}`,
+  `precision mediump float;varying vec4 col;uniform float flat_;void main(){float a=1.;if(flat_<.5){vec2 q=gl_PointCoord-.5;a=smoothstep(.5,.1,length(q));}gl_FragColor=vec4(col.rgb,col.a*a);}`);
+  for(const pr of [main,sky,fx]){pr.a={};pr.u={}}
+  for(const n of ['p','n','c','mt'])main.a[n]=gl.getAttribLocation(main,n);
+  for(const n of ['vp','m','eye'])main.u[n]=gl.getUniformLocation(main,n);
+  sky.a.p=gl.getAttribLocation(sky,'p');for(const n of ['yaw','asp','tn','pitch','time'])sky.u[n]=gl.getUniformLocation(sky,n);
+  for(const n of ['p','c','s'])fx.a[n]=gl.getAttribLocation(fx,n);
+  for(const n of ['vp','k','flat_'])fx.u[n]=gl.getUniformLocation(fx,n);
+  quadBuf=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,quadBuf);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1,3,-1,-1,3]),gl.STATIC_DRAW);
+  fxBuf=gl.createBuffer();skidBuf=gl.createBuffer();gl.enable(gl.DEPTH_TEST);gl.depthFunc(gl.LEQUAL);
+}catch(e){glError=String(e.message||e)}
+function use(pr){gl.useProgram(pr);for(let i=0;i<8;i++)gl.disableVertexAttribArray(i);for(const k in pr.a)gl.enableVertexAttribArray(pr.a[k])}
+function attr(loc,n,stride,off){gl.vertexAttribPointer(loc,n,gl.FLOAT,false,stride,off)}
+function mesh(d){const b=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,b);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(d),gl.STATIC_DRAW);return{b,n:d.length/10}}
+function draw(me,m){gl.bindBuffer(gl.ARRAY_BUFFER,me.b);const a=main.a;attr(a.p,3,40,0);attr(a.n,3,40,12);attr(a.c,3,40,24);attr(a.mt,1,40,36);gl.uniformMatrix4fv(main.u.m,false,m);gl.drawArrays(gl.TRIANGLES,0,me.n)}
+function wheelM(c,x,z,spin,steer){const s=Math.sin(spin),k=Math.cos(spin),R=new Float32Array([1,0,0,0,0,k,s,0,0,-s,k,0,0,0,0,1]);
+  return mul(model(c.x,0,c.z,c.h),mul(model(x,.52,z,steer),R))}
+if(gl&&!glError){world=mesh(worldData);carMeshes=COLORS.map(c=>mesh(carData(c)));wheel=mesh(wheelData());
+  for(let i=0;i<16;i++){const a=i/16*6.283,b=(i+1)/16*6.283;tri([0,.07,0],[Math.cos(b)*1.5,.07,Math.sin(b)*2.7],[Math.cos(a)*1.5,.07,Math.sin(a)*2.7],[.09,.1,.12])}shadow=mesh(V.splice(0))}
+
+// ---------- effects ----------
+function emit(x,y,z,vx,vy,vz,life,size,col,a=1,grow=0,add=0){if(parts.length<500)parts.push({x,y,z,vx,vy,vz,t:life,life,size,col,a,grow,add})}
+const R=(a=1)=>(Math.random()-.5)*a;
+function carFx(c,dt){
+  const f=[Math.sin(c.h),Math.cos(c.h)],r=[f[1],-f[0]],at=(x,z)=>[c.x+r[0]*x+f[0]*z,c.z+r[1]*x+f[1]*z];
+  const p=P[c.idx],off=Math.abs((c.x-p.x)*p.nx+(c.z-p.z)*p.nz)>T.road+1.4;
+  [-1,1].forEach((sx,k)=>{const w=at(sx*1.08,-1.55);
+    if(c.drift&&Math.random()<.6)emit(w[0]+R(),.3,w[1]+R(),c.vx*.2+R(3),1.5,c.vz*.2+R(3),.8,.9,[.9,.9,.92],.45,3);
+    if(off&&Math.abs(c.speed)>8&&Math.random()<.5)emit(w[0]+R(),.3,w[1]+R(),R(4),2,R(4),.7,.8,[.55,.42,.26],.7,2.5);
+    const prev=c.sk?.[k];
+    if(c.drift&&!off){if(prev){const o=(skidN++%SKID)*18,a=r[0]*.17,b=r[1]*.17,q=[[prev[0]-a,prev[1]-b],[prev[0]+a,prev[1]+b],[w[0]+a,w[1]+b],[w[0]-a,w[1]-b]];
+        [0,1,2,0,2,3].forEach((v,j)=>skid.set([q[v][0],.06,q[v][1]],o+j*3));skidDirty=true}
+      (c.sk=c.sk||[])[k]=w}else if(c.sk)c.sk[k]=null;
+    if(c.boost){const e=at(sx*.42,-2.55);for(let i=0;i<2;i++)emit(e[0]+R(.1),.56+R(.1),e[1]+R(.1),c.vx-f[0]*9+R(2),R(1),c.vz-f[1]*9+R(2),.13,.6,i?[1,.55,.1]:[.3,.75,1],.9,-1,1)}});
+}
+function sparks(x,z,n){for(let i=0;i<n;i++)emit(x+R(),.7+R(.6),z+R(),R(18),Math.random()*7,R(18),.35+Math.random()*.3,.22,[1,.75,.25],1,0,1)}
+function updateFx(dt){for(const p of parts){p.t-=dt;p.x+=p.vx*dt;p.y+=p.vy*dt;p.z+=p.vz*dt;if(p.add&&p.size<.3)p.vy-=18*dt;p.size=Math.max(.05,p.size+p.grow*dt)}parts=parts.filter(p=>p.t>0)}
+function drawFx(vp,k){
+  use(fx);gl.uniformMatrix4fv(fx.u.vp,false,vp);gl.uniform1f(fx.u.k,k);gl.enable(gl.BLEND);gl.depthMask(false);
+  gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA);
+  gl.bindBuffer(gl.ARRAY_BUFFER,skidBuf);if(skidDirty){gl.bufferData(gl.ARRAY_BUFFER,skid,gl.DYNAMIC_DRAW);skidDirty=false}
+  gl.uniform1f(fx.u.flat_,1);attr(fx.a.p,3,12,0);gl.disableVertexAttribArray(fx.a.c);gl.disableVertexAttribArray(fx.a.s);
+  gl.vertexAttrib4f(fx.a.c,.03,.03,.04,.5);gl.vertexAttrib1f(fx.a.s,1);gl.drawArrays(gl.TRIANGLES,0,Math.min(skidN,SKID)*6);
+  gl.enableVertexAttribArray(fx.a.c);gl.enableVertexAttribArray(fx.a.s);gl.uniform1f(fx.u.flat_,0);gl.bindBuffer(gl.ARRAY_BUFFER,fxBuf);
+  for(const add of [0,1]){const d=[];for(const p of parts)if(p.add===add)d.push(p.x,p.y,p.z,...p.col,p.a*p.t/p.life,p.size);
+    if(!d.length)continue;gl.blendFunc(gl.SRC_ALPHA,add?gl.ONE:gl.ONE_MINUS_SRC_ALPHA);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(d),gl.DYNAMIC_DRAW);
+    attr(fx.a.p,3,32,0);attr(fx.a.c,4,32,12);attr(fx.a.s,1,32,28);gl.drawArrays(gl.POINTS,0,d.length/8)}
+  gl.depthMask(true);gl.disable(gl.BLEND);
+}
+
+// ---------- state ----------
+const $=id=>document.getElementById(id);
+let cars=[],state='menu',clock=0,count=0,lapStart=0,shake=0,shakeOn=true,soundOn=true,best=null,resume='race';
+try{best=+localStorage.getItem('apex-best')||null}catch(e){}
+function reset(){
+  cars=COLORS.map((c,i)=>{const idx=(N-8-i*6)%N,p=P[idx],lat=i%2?-4:4;
+    return{x:p.x+p.nx*lat,z:p.z+p.nz*lat,h:p.h,vx:0,vz:0,speed:0,idx,prog:idx-N,lap:1,done:0,nitro:0.5,drift:false}});
+  // player starts at the back of the grid
+  const back=P[N-8-24];Object.assign(cars[0],{x:back.x,z:back.z,h:back.h,idx:N-32,prog:-32});
+  clock=0;count=3.5;lapStart=0;parts=[];skid.fill(0);skidN=0;skidDirty=true;
+}
+
+// ---------- input ----------
+const keys={},touch={};
+addEventListener('keydown',e=>{keys[e.code]=true;if(e.code.startsWith('Arrow')||e.code==='Space')e.preventDefault();if(e.code==='KeyP'||e.code==='Escape')togglePause();audioStart()});
+addEventListener('keyup',e=>keys[e.code]=false);
+addEventListener('blur',()=>{for(const k in keys)keys[k]=false});
+for(const id of ['tL','tR','tG','tB','tN']){const el=$(id),set=v=>e=>{e.preventDefault();touch[id]=v;el.classList.toggle('on',v)};
+  el.addEventListener('pointerdown',set(true));for(const t of ['pointerup','pointercancel','pointerleave','lostpointercapture'])el.addEventListener(t,set(false))}
+addEventListener('contextmenu',e=>e.preventDefault());
+function input(){const g=(navigator.getGamepads?.()||[]).find(Boolean),b=i=>g?.buttons[i]?.pressed,ax=g&&Math.abs(g.axes[0])>0.15?g.axes[0]:0;
+  return{steer:clamp((keys.ArrowLeft||keys.KeyA||touch.tL?1:0)-(keys.ArrowRight||keys.KeyD||touch.tR?1:0)-ax,-1,1),
+    gas:!!(keys.ArrowUp||keys.KeyW||touch.tG||b(7)),brake:!!(keys.ArrowDown||keys.KeyS||touch.tB||b(6)),nitro:!!(keys.Space||touch.tN||b(0))}}
+
+// ---------- simulation (fixed 60 Hz) ----------
+function nearest(c){let bd=1e9,bi=c.idx;for(let k=-15;k<=15;k++){const i=(c.idx+k+N)%N,d=(P[i].x-c.x)**2+(P[i].z-c.z)**2;if(d<bd){bd=d;bi=i}}
+  let step=bi-c.idx;if(step>N/2)step-=N;if(step<-N/2)step+=N;c.idx=bi;c.prog+=step}
+function drive(c,inp,dt,topScale){
+  const fx=Math.sin(c.h),fz=Math.cos(c.h),rx=fz,rz=-fx;
+  let f=c.vx*fx+c.vz*fz, s=c.vx*rx+c.vz*rz;
+  const p=P[c.idx], lat=(c.x-p.x)*p.nx+(c.z-p.z)*p.nz, offroad=Math.abs(lat)>T.road+1.4;
+  const boost=inp.nitro&&c.nitro>0.01&&inp.gas;
+  const top=(boost?T.nitroTop:T.top)*topScale*(offroad?0.5:1);
+  if(inp.gas&&f<top)f+=T.accel*(boost?1.7:1)*(1-Math.max(f,0)/(top*1.25))*dt;
+  if(inp.brake)f-=(f>0?T.brake:12)*dt;
+  f=clamp(f,-12,T.nitroTop);
+  f-=f*(offroad?0.7:0.12)*dt; if(f>top)f-=(f-top)*2*dt;
+  c.drift=inp.brake&&Math.abs(inp.steer)>0.1&&f>18;
+  s*=Math.exp(-(c.drift?T.driftGrip:T.grip)*dt);
+  c.nitro=clamp(c.nitro+(c.drift?0.3:0.04)*dt-(boost?0.35*dt:0),0,1);
+  c.h+=inp.steer*(c.drift?2.2:1.7)*clamp(f/14,-1,1)*(1-0.3*clamp(f/T.nitroTop,0,1))*dt;
+  c.vx=fx*f+rx*s;c.vz=fz*f+rz*s;c.x+=c.vx*dt;c.z+=c.vz*dt;c.speed=f;c.boost=boost;
+  c.st=inp.steer;c.spin=((c.spin||0)+f/.52*dt)%6.283;
+  nearest(c);
+  const q=P[c.idx],l2=(c.x-q.x)*q.nx+(c.z-q.z)*q.nz,over=Math.abs(l2)-(T.wall-0.3);
+  if(over>0){const dir=Math.sign(l2);c.x-=q.nx*dir*over;c.z-=q.nz*dir*over;const vn=(c.vx*q.nx+c.vz*q.nz)*dir;
+    if(vn>0){c.vx-=q.nx*dir*vn*1.3;c.vz-=q.nz*dir*vn*1.3;c.vx*=0.9;c.vz*=0.9;if(vn>5)sparks(c.x+q.nx*dir,c.z+q.nz*dir,Math.min(16,vn|0));if(c===cars[0])shake=Math.min(1,vn/15)}
+    c.h+=wrapA(q.h-c.h)*3*dt}
+}
+function aiInput(c,i){const [skill,line]=T.ai[i-1],look=P[(c.idx+10+Math.max(0,c.speed/3|0))%N];
+  const want=Math.atan2(look.x+look.nx*line*0.8-c.x,look.z+look.nz*line*0.8-c.z),diff=wrapA(want-c.h);
+  const corner=P[(c.idx+8)%N].curve, target=clamp(T.top*1.05-corner*24,28,T.top)*skill;
+  return{steer:clamp(diff*3.5,-1,1),gas:c.speed<target,brake:false,nitro:false}}
+function place(c){const sc=o=>o.done?1e9-o.done:o.prog;return 1+cars.filter(o=>sc(o)>sc(c)).length}
+function step(dt){
+  if(state!=='race')return;
+  if(count>0){count-=dt;if(count>0.5)return}
+  clock+=dt;const me=cars[0];
+  updateFx(dt);
+  cars.forEach((c,i)=>{const inp=i?aiInput(c,i):input();drive(c,inp,dt,i?T.ai[i-1][0]:1);carFx(c,dt);
+    const lap=Math.floor(c.prog/N)+1;
+    if(lap>c.lap){c.lap=lap;if(!i){const t=clock-lapStart;lapStart=clock;if(!best||t<best){best=t;try{localStorage.setItem('apex-best',t)}catch(e){}}}
+      if(lap>T.laps&&!c.done)c.done=clock}});
+  for(let i=0;i<cars.length;i++)for(let j=i+1;j<cars.length;j++){const a=cars[i],b=cars[j],dx=b.x-a.x,dz=b.z-a.z,d=Math.hypot(dx,dz);
+    if(d<3&&d>0.01){const nx=dx/d,nz=dz/d,push=(3-d)/2;a.x-=nx*push;a.z-=nz*push;b.x+=nx*push;b.z+=nz*push;
+      const rel=(a.vx-b.vx)*nx+(a.vz-b.vz)*nz;if(rel>0){a.vx-=nx*rel*.6;a.vz-=nz*rel*.6;b.vx+=nx*rel*.6;b.vz+=nz*rel*.6;if(rel>4)sparks((a.x+b.x)/2,(a.z+b.z)/2,8);if(!i)shake=Math.min(1,rel/12)}}}
+  if(me.done){state='over';showMenu('P'+place(me)+' of '+cars.length,'Race time '+fmt(me.done)+'<br>Best lap '+fmt(best),'Race again',false)}
+}
+
+// ---------- menus ----------
+const fmt=t=>t==null?'--':Math.floor(t/60)+':'+(t%60).toFixed(2).padStart(5,'0');
+function showMenu(title,text,go,canRestart){$('title').textContent=title;$('text').innerHTML=text;$('go').textContent=go;$('restart').hidden=!canRestart;$('menu').style.display='flex'}
+function begin(){audioStart();$('menu').style.display='none';if(state!=='paused')reset();state='race'}
+function togglePause(){if(state==='race'){state='paused';showMenu('PAUSED','Arrows or WASD, Space for nitro.','Resume',true)}else if(state==='paused')begin()}
+$('go').onclick=e=>{e.target.blur();begin()};
+$('restart').onclick=()=>{state='menu';begin()};
+$('pauseBtn').onclick=e=>{e.target.blur();togglePause()};
+$('snd').onclick=e=>{soundOn=!soundOn;e.target.textContent='Sound: '+(soundOn?'on':'off')};
+$('shk').onclick=e=>{shakeOn=!shakeOn;e.target.textContent='Camera shake: '+(shakeOn?'on':'off')};
+document.addEventListener('visibilitychange',()=>{if(document.hidden&&state==='race')togglePause()});
+
+// ---------- audio ----------
+let ac,osc,vol;
+function audioStart(){try{if(!ac){ac=new AudioContext();osc=ac.createOscillator();osc.type='sawtooth';const lp=ac.createBiquadFilter();lp.frequency.value=600;vol=ac.createGain();vol.gain.value=0;osc.connect(lp).connect(vol).connect(ac.destination);osc.start()}ac.resume()}catch(e){}}
+
+// ---------- render ----------
+const map=$('map').getContext('2d');
+let camH=0;
+function render(dt){
+  const me=cars[0];
+  const w=Math.round(innerWidth*Math.min(devicePixelRatio,2)),h=Math.round(innerHeight*Math.min(devicePixelRatio,2));
+  if(cv.width!==w||cv.height!==h){cv.width=w;cv.height=h}
+  camH+=wrapA(me.h-camH)*Math.min(1,dt*6);shake*=Math.exp(-6*dt);
+  if(gl&&!glError){
+    gl.viewport(0,0,w,h);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
+    const sx=shakeOn?(Math.random()-.5)*shake*1.2:0, fx_=Math.sin(camH),fz=Math.cos(camH), asp=w/h;
+    const fov=(asp<1?1.2:.98)+clamp(me.speed/T.nitroTop,0,1)*0.2+(me.boost?.07:0);
+    const eye=[me.x-fx_*10+sx,4.4+sx,me.z-fz*10], at=[me.x+fx_*7,1,me.z+fz*7];
+    const vp=mul(persp(fov,asp,.5,1600),lookAt(eye,at)),tn=Math.tan(fov/2);
+    use(sky);gl.depthMask(false);gl.uniform1f(sky.u.yaw,camH);gl.uniform1f(sky.u.asp,asp);gl.uniform1f(sky.u.tn,tn);gl.uniform1f(sky.u.pitch,-.2);
+    gl.uniform1f(sky.u.time,performance.now()/1000%1000);gl.bindBuffer(gl.ARRAY_BUFFER,quadBuf);attr(sky.a.p,2,8,0);gl.drawArrays(gl.TRIANGLES,0,3);gl.depthMask(true);
+    use(main);gl.uniformMatrix4fv(main.u.vp,false,vp);gl.uniform3fv(main.u.eye,eye);
+    draw(world,I);
+    cars.forEach((c,i)=>{const m=model(c.x,0,c.z,c.h);draw(shadow,m);draw(carMeshes[i],m);
+      for(const x of [-1.08,1.08])for(const z of [-1.55,1.55])draw(wheel,wheelM(c,x,z,c.spin||0,z>0?(c.st||0)*.4:0))});
+    drawFx(vp,h/(2*tn));
+  }
+  speedLines(state==='race'?clamp((me.speed-38)/35,0,1)+(me.boost?.5:0):0);
+  $('info').innerHTML='<b>P'+place(me)+'</b> <small>of '+cars.length+'</small><br>Lap '+clamp(me.lap,1,T.laps)+'/'+T.laps+'<br>'+fmt(clock)+'<br><small>Best '+fmt(best)+'</small>';
+  $('kmh').textContent=Math.round(Math.abs(me.speed)*3.6);$('nfill').style.width=me.nitro*100+'%';
+  $('msg').textContent=state!=='race'?'':count>0.5?Math.ceil(count-0.5):count>-0.3?'GO!':'';
+  if(count<=0.5&&count>-0.3&&state==='race')count-=dt;
+  map.clearRect(0,0,220,220);const mx=x=>110-x*0.36,mz=z=>110-(z-12)*0.36;
+  map.lineWidth=10;map.strokeStyle='#0b1020cc';map.beginPath();P.forEach((p,i)=>i?map.lineTo(mx(p.x),mz(p.z)):map.moveTo(mx(p.x),mz(p.z)));map.closePath();map.stroke();
+  for(let i=cars.length-1;i>=0;i--){map.fillStyle=i?'rgb('+COLORS[i].map(v=>v*255|0)+')':'#fff';map.beginPath();map.arc(mx(cars[i].x),mz(cars[i].z),i?6:8,0,7);map.fill()}
+  if(ac){vol.gain.value=soundOn&&state==='race'?0.05:0;const s=Math.abs(me.speed),gear=(s%16)/16;osc.frequency.value=55+s*1.6+gear*50+(me.boost?40:0)}
+}
+
+const sp=$('lines'),sg=sp.getContext('2d');
+const calm=matchMedia('(prefers-reduced-motion:reduce)').matches;
+function speedLines(k){const w=sp.width=innerWidth,h=sp.height=innerHeight;if(k<=0||calm)return;
+  sg.strokeStyle='rgba(255,255,255,'+Math.min(.4,k*.3)+')';sg.lineWidth=1.5;sg.beginPath();const R_=Math.hypot(w,h)/2;
+  for(let i=0;i<36*k;i++){const a=Math.random()*6.283,r=R_*(.6+Math.random()*.3),l=R_*.18*Math.random();
+    sg.moveTo(w/2+Math.cos(a)*r,h/2+Math.sin(a)*r);sg.lineTo(w/2+Math.cos(a)*(r+l),h/2+Math.sin(a)*(r+l))}sg.stroke()}
+
+// ---------- loop ----------
+let last=0,acc=0;
+function frame(t){const dt=Math.min(0.1,(t-last)/1000||0);last=t;acc+=dt;while(acc>=1/60){step(1/60);acc-=1/60}render(dt);requestAnimationFrame(frame)}
+function start(d){reset();camH=cars[0].h;
+  if(d?.cars){cars=d.cars;clock=d.clock;count=d.count;lapStart=d.lapStart;camH=cars[0].h;state='paused';showMenu('PAUSED','Your race was restored.','Resume',true)}
+  if(!gl||glError)showMenu('APEX RUSH','3D graphics failed to start on this device.<br><small>'+(glError||'WebGL is not available').replace(/</g,'&lt;')+'</small>','Start race',false);
+  requestAnimationFrame(frame)}
+window.claude?.hot?.snapshot(()=>state==='race'||state==='paused'?{cars,clock,count,lapStart}:{});
+window.claude?.hot?.ready?window.claude.hot.ready(start):start(window.claude?.hot?.data??{});
+</script>
+</body>
+</html>
